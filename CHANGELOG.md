@@ -3,6 +3,17 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] — 2026-11-28
+
+### Changed
+
+- **An empty last page is written.** `save` used to hand reportlab a last page
+  with nothing drawn on it, and reportlab drops such a page: a `new_page` after
+  the last drawing silently counted for nothing, and a document of `n` blank
+  pages came out with `n - 1`. Every page opened is now in the PDF. Code that
+  called `new_page` after its last sheet to finish it gets a blank page more:
+  leave that call out, `save` draws the header and footer of the last page.
+
 ## [1.15.0] — 2026-11-15
 
 ### Added
