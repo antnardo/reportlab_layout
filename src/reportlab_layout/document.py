@@ -424,7 +424,11 @@ class PDFMaker:
         self.canvas.setSubject(subject)
 
     def new_page(self) -> int:
-        """Finish the current page -- header and footer included -- and open a fresh one."""
+        """Finish the current page -- header and footer included -- and open a fresh one.
+
+        The page it opens is a page of the document, drawn on or not: a
+        ``new_page`` after the last drawing ends the document with a blank page.
+        """
         if self._annotating:
             raise RuntimeError("an annotation cannot span a page break")
         self.draw_header_footer()
@@ -437,6 +441,11 @@ class PDFMaker:
     def save(self) -> None:
         """Draw the last page's header and footer, then write the PDF.
 
+        The page open at that point is written even if nothing is drawn on it:
+        ``n`` pages opened, ``n`` pages in the PDF. reportlab's own ``save``
+        drops an empty last page, so that a ``new_page`` called after the last
+        drawing silently did not count; it does now.
+
         A file object is written to but not closed, since the caller still has
         to read or send it. Its position is left at the end of the PDF: rewind
         it with ``seek(0)`` before reading it back.
@@ -447,6 +456,9 @@ class PDFMaker:
             raise RuntimeError("a document cannot be saved inside an annotation")
         try:
             self.draw_header_footer()
+            if not self.canvas._code:
+                # reportlab leaves an empty page out; this one was asked for.
+                self.canvas.showPage()
             self.canvas.save()
         finally:
             self._release_ascii85()

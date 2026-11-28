@@ -832,6 +832,36 @@ class TestAngle:
             doc.draw_paragraph("Title", x=100, y=100, absolute=True, valign="cap", angle=90)
 
 
+class TestLastPage:
+    @pytest.mark.parametrize("canvasmaker", [None, NumberedCanvas])
+    @pytest.mark.parametrize("opened", [0, 1, 2])
+    def test_every_page_opened_is_written_the_last_blank_one_included(self, out, canvasmaker, opened):
+        kwargs = {"canvasmaker": canvasmaker} if canvasmaker else {}
+        with PDFMaker(out, pagesize=(200, 280), **kwargs) as doc:
+            for _ in range(opened):
+                doc.new_page()
+        assert len(PdfReader(str(out)).pages) == opened + 1
+
+    def test_the_last_page_stays_blank(self, out, ink):
+        with PDFMaker(out, pagesize=(200, 280)) as doc:
+            doc.draw_string("first", 20, 200)
+            doc.new_page()
+        assert len(PdfReader(str(out)).pages) == 2
+        assert ink(out, page=2, dpi=72) is None
+
+    def test_a_drawn_last_page_is_written_once(self, out):
+        with PDFMaker(out, pagesize=(200, 280)) as doc:
+            doc.new_page()
+            doc.draw_string("second", 20, 200)
+        assert len(PdfReader(str(out)).pages) == 2
+
+    def test_into_memory_too(self):
+        buffer = io.BytesIO()
+        with PDFMaker(buffer, pagesize=(200, 280)) as doc:
+            doc.new_page()
+        assert len(PdfReader(io.BytesIO(buffer.getvalue())).pages) == 2
+
+
 class TestImages:
     def test_image_keeps_its_aspect_ratio(self, doc, picture):
         box = doc.draw_image(picture, width=80)

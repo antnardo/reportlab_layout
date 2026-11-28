@@ -1408,6 +1408,11 @@ doc.new_page()      # draws header and footer, turns the page, resets the cursor
 doc.page            # current page number
 ```
 
+Every page opened is a page of the PDF, drawn on or not: a `new_page` after the
+last drawing ends the document with a blank page — the blank verso of a
+two-sided print, say. reportlab's own canvas drops an empty last page;
+`save` writes it.
+
 With `auto_page_break=True`, an element that would overflow the bottom margin
 starts a new page before it is laid down.
 
