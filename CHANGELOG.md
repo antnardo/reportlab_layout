@@ -3,6 +3,18 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A list whose first item is taller than the page no longer loses its text.**
+  The list was laid down whole, off the page: the end of that item, were it a
+  mere paragraph longer than a page, and all the items after it were lost, in
+  `draw`, `draw_markdown` and `draw_columns`. The list now gives way to its
+  items, and each splits or overflows on its own.
+- A quotation or a `box` inside a list item keeps what follows a block taller
+  than the page, as it does elsewhere since 1.16.2.
+
 ## [1.16.2] — 2026-12-23
 
 ### Fixed

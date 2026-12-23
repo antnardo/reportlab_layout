@@ -26,7 +26,8 @@ anyway, overflowing its column, and reported in the log: it is neither lost nor
 sent into an endless loop. When it stands inside a flowable that holds others,
 a quotation or a box, it overflows alone, in a part of its own: a
 :class:`ContainerFlowable` divides there, and what follows carries on in the next
-column.
+column. A list gives way to its items for the same reason: platypus splits it
+into them, but the first may be the one no column holds.
 
 A split is taken when its first part fits, however many parts it has: a
 ``KeepTogether`` around a single flowable hands that flowable back alone. The
@@ -42,8 +43,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import Flowable, KeepTogether
+from reportlab.platypus import Flowable, KeepTogether, ListFlowable
 from reportlab.platypus.doctemplate import ActionFlowable
+from reportlab.platypus.flowables import LIIndenter
 
 __all__ = ["ContainerFlowable", "Packing", "Placement", "balanced_height", "keep_with_next", "pack_columns"]
 
@@ -150,12 +152,12 @@ def pack_columns(
                 # stays, so that an empty KeepTogether leaves the queue.
                 while len(parts) > 1 and isinstance(parts[0], ActionFlowable):
                     parts.pop(0)
-            gives_way = at_top and overflow and isinstance(head, KeepTogether)
+            gives_way = at_top and overflow and (isinstance(head, KeepTogether) or (parts and _is_list(head)))
             if gives_way or (parts and _fits(canvas, parts[0], width, room)):
                 queue[0:1] = parts
                 continue
             if at_top and overflow:
-                divided = isinstance(head, ContainerFlowable) and head.split_overflowing(canvas, width, room)
+                divided = _divide_around(canvas, head, width, room)
                 if divided:
                     queue[0:1] = divided
                     head = queue[0]
@@ -193,6 +195,29 @@ def keep_with_next(story: Sequence[Flowable]) -> list[Flowable]:
     if run:
         grouped.append(run[0] if len(run) == 1 else KeepTogether(run))
     return grouped
+
+
+def _is_list(flowable: Flowable) -> bool:
+    """Whether this is a list, or an item that holds one."""
+    while isinstance(flowable, LIIndenter):
+        flowable = flowable._flowable
+    return isinstance(flowable, ListFlowable)
+
+
+def _divide_around(canvas: Canvas, flowable: Flowable, width: float, height: float) -> list[Flowable]:
+    """The parts of a container around a block too tall for any column; nothing for any other flowable.
+
+    A container in a list is found inside its item, and each part stays an item,
+    the first with the bullet, as ``LIIndenter.split`` makes them.
+    """
+    if isinstance(flowable, LIIndenter):
+        left, right = flowable._leftIndent, flowable._rightIndent
+        parts = _divide_around(canvas, flowable._flowable, width - left - right, height)
+        bullets = [flowable._bullet, *[None] * len(parts)]
+        return [LIIndenter(part, left, right, bullet) for part, bullet in zip(parts, bullets, strict=False)]
+    if isinstance(flowable, ContainerFlowable):
+        return flowable.split_overflowing(canvas, width, height)
+    return []
 
 
 def _fits(canvas: Canvas, flowable: Flowable, width: float, room: float) -> bool:

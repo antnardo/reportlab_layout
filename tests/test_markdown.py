@@ -313,6 +313,25 @@ def _boxed(text):
     return f"::: box\n{text}\n:::"
 
 
+@pytest.fixture
+def pages(stylesheet, out, tmp_path):
+    """The text a reader sees on each page of a Markdown text, by either way of laying it."""
+    PILImage.new("RGB", (100, 3000), (0, 0, 255)).save(tmp_path / "tall.png")
+
+    def lay(text, columns=0):
+        with PDFMaker(out, stylesheet=stylesheet) as doc:
+            if columns:
+                story = markdown_flowables(text, stylesheet=stylesheet, base=tmp_path, width=200)
+                doc.draw_columns(story, columns=columns, balance=False)  # balancing hid the loss
+            else:
+                doc.draw_markdown(text, base=tmp_path)
+        count = len(PdfReader(out).pages)
+        elements = [pdf_elements(out, index) for index in range(count)]
+        return ["".join(e.text for e in page if e.kind == "text" and e.box[1] > 0) for page in elements]
+
+    return lay
+
+
 CONTAINERS = {
     "quotation": _quoted,
     "nested_quotations": lambda text: _quoted(text, 3),
@@ -327,24 +346,6 @@ class TestABlockTallerThanThePageInAContainer:
     """It overflows alone: what follows it was drawn under it, off the page, and lost."""
 
     TALL = "![](tall.png)"
-
-    @pytest.fixture
-    def pages(self, stylesheet, out, tmp_path):
-        """The text a reader sees on each page of a Markdown text, by either way of laying it."""
-        PILImage.new("RGB", (100, 3000), (0, 0, 255)).save(tmp_path / "tall.png")
-
-        def lay(text, columns=0):
-            with PDFMaker(out, stylesheet=stylesheet) as doc:
-                if columns:
-                    story = markdown_flowables(text, stylesheet=stylesheet, base=tmp_path, width=200)
-                    doc.draw_columns(story, columns=columns, balance=False)  # balancing hid the loss
-                else:
-                    doc.draw_markdown(text, base=tmp_path)
-            count = len(PdfReader(out).pages)
-            elements = [pdf_elements(out, index) for index in range(count)]
-            return ["".join(e.text for e in page if e.kind == "text" and e.box[1] > 0) for page in elements]
-
-        return lay
 
     @pytest.mark.parametrize(
         ("content", "expected"),
@@ -376,6 +377,40 @@ class TestABlockTallerThanThePageInAContainer:
         text = "\n\n".join(["Before."] * 20) + "\n\n" + contain("![](page.png)\n\nAfter.")
         assert pages(text) == ["Before." * 20, "After."]
         assert not caplog.records
+
+
+TALL = "![](tall.png)"
+LONG = "word " * 1500 + "End."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"- {LONG}\n- Next.",
+        f"- - {LONG}\n- Next.",
+        f"> - {LONG}\n> - Next.",
+        f"- {TALL}\n\n  End.\n- Next.",
+        f"- > {TALL}\n  >\n  > End.\n- Next.",
+        f"- first\n\n  > {TALL}\n  >\n  > End.\n- Next.",
+        f"- ::: box\n  {TALL}\n\n  End.\n  :::\n- Next.",
+        f"- first\n  - > {TALL}\n    >\n    > End.\n- Next.",
+    ],
+    ids=[
+        "long_first_item",
+        "long_nested_item",
+        "long_item_in_a_quotation",
+        "tall_first_block",
+        "tall_block_in_a_quotation",
+        "tall_block_in_a_quotation_further_down",
+        "tall_block_in_a_box",
+        "tall_block_in_a_nested_item",
+    ],
+)
+@pytest.mark.parametrize("columns", [0, 1])
+def test_a_list_loses_nothing_after_an_item_taller_than_the_page(text, columns, pages):
+    laid = pages(text, columns=columns)
+    assert laid[-1].endswith("End.\N{BULLET}Next.")
+    assert "".join(laid).count("word") == text.count("word")
 
 
 def test_a_table_repeats_its_heading_and_fits_the_width(stylesheet):

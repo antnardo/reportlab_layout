@@ -1432,8 +1432,8 @@ two lines, a table between two rows, repeating its `repeat_rows`. `draw` returns
 the box of the last part, and the cursor carries on under it. A block that
 cannot split, such as an image or a table row taller than the page, is laid at
 the top of a page anyway, overflowing it, and a warning goes to the log. Inside
-a Markdown quotation or a `box`, it overflows alone: what follows it goes on the
-next page.
+a list, a Markdown quotation or a `box`, it overflows alone: what follows it goes
+on the next page.
 
 `page_break=False` on one call disables the break for that element;
 `page_break=True` enables it even if the document did not ask for it.
@@ -1491,8 +1491,8 @@ then moves under them, and the box they cover on that page is returned.
   one.
 - A flowable that cannot split and is taller than a whole column is laid down
   anyway, overflowing it, and reported in the log: neither lost, nor an endless
-  loop. Inside a Markdown quotation or a `box`, it overflows alone, and what
-  follows it goes in the next column.
+  loop. Inside a list, a Markdown quotation or a `box`, it overflows alone, and
+  what follows it goes in the next column.
 - A flowable narrower than its column is placed by its own `hAlign`, as in a
   platypus frame. reportlab gives a table and an image `"CENTER"`, so they come
   out centred in the column, where `draw` sets them against the left margin;
