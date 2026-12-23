@@ -3,6 +3,16 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **A long Markdown quotation or `box` no longer takes a time that grows as the
+  square of its length.** Each new page measured again all that was left of the
+  block; a block is now measured once, and what a split leaves for the next page
+  keeps its measures. 50,000 characters of one-letter quoted paragraphs, 199
+  pages, go from 13 s to 1 s. The pages come out the same.
+
 ## [1.16.0] — 2026-11-28
 
 ### Changed

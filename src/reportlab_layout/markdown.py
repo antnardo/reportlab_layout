@@ -49,7 +49,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 from xml.sax.saxutils import escape, quoteattr
 
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
@@ -60,7 +60,7 @@ from reportlab.platypus.doctemplate import ActionFlowable
 from reportlab.platypus.flowables import HRFlowable
 
 from reportlab_layout.colors import ColorLike, to_color
-from reportlab_layout.columns import _UNBOUNDED, pack_columns
+from reportlab_layout.columns import _UNBOUNDED, keep_with_next, pack_columns
 from reportlab_layout.images import image_spec, inline_image
 from reportlab_layout.paragraphs import InlineParagraph
 from reportlab_layout.styles import StyleLike, resolve_style
@@ -965,34 +965,111 @@ class _Figure(Flowable):
             canvas.restoreState()
 
 
-class _Quote(Flowable):
+class _Extent(NamedTuple):
+    """What a block takes in a stack: the space it asks above, its height, the space it asks below."""
+
+    before: float
+    height: float
+    after: float
+
+
+class _Blocks(Flowable):
+    """Blocks one under the other, set in from the edges: what a quotation and a box share.
+
+    Each page takes the top of what is left and asks how tall the rest is.
+    Measuring every block again to answer made the time quadratic: a page added
+    to a quotation wrapped all the pages after it once more. Answering with
+    just enough to be split would be as fast, but ``wrap`` promises the height
+    the flowable takes, and :meth:`PDFMaker.draw` chooses between a new page and
+    a split by it. So each block is measured once, and its extent handed down
+    to the part a split leaves for the next page.
+
+    A split tried on a block can leave it unwrapped: the blocks are laid out
+    afresh when drawn, which wraps each of them once more, on its own page only.
+    """
+
+    def __init__(self, content: list[Flowable], *, sides: tuple[float, float], edge: float) -> None:
+        super().__init__()
+        # Grouped once and for all: a group made anew at each wrap would never be known again.
+        self.content = keep_with_next(content)
+        self._sides, self._edge = sides, edge
+        self._extents: list[_Extent | None] = [None] * len(self.content)
+        self._measured_width: float | None = None
+
+    def _part(self, content: list[Flowable]) -> "_Blocks":
+        """The same frame around some of the blocks."""
+        raise NotImplementedError
+
+    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
+        self._measure(available_width - sum(self._sides))
+        depth = reached = 0.0
+        at_top = True
+        for extent in self._extents:
+            if extent is None:  # an action, which takes no room
+                continue
+            reached = depth + (0.0 if at_top else extent.before) + extent.height
+            depth = reached + extent.after
+            at_top = False
+        self.width, self.height = available_width, reached + 2 * self._edge
+        return self.width, self.height
+
+    def _measure(self, width: float) -> None:
+        """Measure the blocks not measured yet at this width."""
+        if width != self._measured_width:
+            self._extents = [None] * len(self.content)
+            self._measured_width = width
+        for index, block in enumerate(self.content):
+            if self._extents[index] is not None:
+                continue
+            # Packed rather than wrapped: a KeepTogether does not tell its height.
+            packing = pack_columns(self.canv, [block], width, _UNBOUNDED, 1)
+            if packing.placements:
+                first, last = packing.placements[0].flowable, packing.placements[-1].flowable
+                self._extents[index] = _Extent(first.getSpaceBefore(), packing.height, last.getSpaceAfter())
+
+    def split(self, available_width: float, available_height: float) -> list[Flowable]:
+        inner = available_height - 2 * self._edge
+        if inner <= _FUZZ:
+            return []
+        width = available_width - sum(self._sides)
+        packing = pack_columns(self.canv, self.content, width, inner, 1)
+        if not packing.placements or not packing.rest:
+            return []
+        rest = self._part(list(packing.rest))
+        if width == self._measured_width:
+            # The page took from the top: the blocks it did not touch end both lists.
+            untouched = 0
+            for mine, left in zip(reversed(self.content), reversed(rest.content), strict=False):
+                if mine is not left:
+                    break
+                untouched += 1
+            if untouched:
+                rest._extents[-untouched:] = self._extents[-untouched:]
+            rest._measured_width = width
+        return [self._part([placement.flowable for placement in packing.placements]), rest]
+
+    def _draw_blocks(self) -> None:
+        packing = pack_columns(self.canv, self.content, self.width - sum(self._sides), _UNBOUNDED, 1)
+        for placement in packing.placements:
+            bottom = self.height - self._edge - placement.bottom
+            placement.flowable.drawOn(self.canv, self._sides[0], bottom)
+
+
+class _Quote(_Blocks):
     """Blocks indented, with a rule down their left: a quotation, which splits between them."""
 
     def __init__(self, content: list[Flowable], indent: float, color: Any, thickness: float) -> None:
-        super().__init__()
-        self.content = content
+        super().__init__(content, sides=(indent, 0.0), edge=0.0)
         self.indent, self.color, self.thickness = indent, color, thickness
         self.spaceBefore = content[0].getSpaceBefore() if content else 0
         self.spaceAfter = content[-1].getSpaceAfter() if content else 0
-        self._placements: Sequence[Any] = ()
 
-    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
-        packing = pack_columns(self.canv, self.content, available_width - self.indent, _UNBOUNDED, 1)
-        self._placements = packing.placements
-        self.width, self.height = available_width, packing.height
-        return self.width, self.height
-
-    def split(self, available_width: float, available_height: float) -> list[Flowable]:
-        packing = pack_columns(self.canv, self.content, available_width - self.indent, available_height, 1)
-        if not packing.placements or not packing.rest:
-            return []
-        rule = (self.indent, self.color, self.thickness)
-        return [_Quote([p.flowable for p in packing.placements], *rule), _Quote(list(packing.rest), *rule)]
+    def _part(self, content: list[Flowable]) -> "_Quote":
+        return _Quote(content, self.indent, self.color, self.thickness)
 
     def draw(self) -> None:
+        self._draw_blocks()
         canvas = self.canv
-        for placement in self._placements:
-            placement.flowable.drawOn(canvas, self.indent, self.height - placement.bottom)
         canvas.saveState()
         canvas.setStrokeColor(self.color)
         canvas.setLineWidth(2 * self.thickness)
@@ -1001,41 +1078,22 @@ class _Quote(Flowable):
         canvas.restoreState()
 
 
-class _Box(Flowable):
+class _Box(_Blocks):
     """Blocks in a frame, a padding between: a box, which splits between its blocks, each part framed."""
 
     def __init__(self, content: list[Flowable], color: Any, thickness: float, padding: float) -> None:
-        super().__init__()
-        self.content = content
+        inset = padding + thickness
+        super().__init__(content, sides=(inset, inset), edge=inset)
         self.color, self.thickness, self.padding = color, thickness, padding
         self.spaceBefore = max(6.0, content[0].getSpaceBefore()) if content else 6.0
         self.spaceAfter = max(6.0, content[-1].getSpaceAfter()) if content else 6.0
-        self._placements: Sequence[Any] = ()
 
-    @property
-    def _inset(self) -> float:
-        return self.padding + self.thickness
-
-    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
-        packing = pack_columns(self.canv, self.content, available_width - 2 * self._inset, _UNBOUNDED, 1)
-        self._placements = packing.placements
-        self.width, self.height = available_width, packing.height + 2 * self._inset
-        return self.width, self.height
-
-    def split(self, available_width: float, available_height: float) -> list[Flowable]:
-        inner = available_height - 2 * self._inset
-        if inner <= _FUZZ:
-            return []
-        packing = pack_columns(self.canv, self.content, available_width - 2 * self._inset, inner, 1)
-        if not packing.placements or not packing.rest:
-            return []
-        frame = (self.color, self.thickness, self.padding)
-        return [_Box([p.flowable for p in packing.placements], *frame), _Box(list(packing.rest), *frame)]
+    def _part(self, content: list[Flowable]) -> "_Box":
+        return _Box(content, self.color, self.thickness, self.padding)
 
     def draw(self) -> None:
+        self._draw_blocks()
         canvas = self.canv
-        for placement in self._placements:
-            placement.flowable.drawOn(canvas, self._inset, self.height - self._inset - placement.bottom)
         canvas.saveState()
         canvas.setStrokeColor(self.color)
         canvas.setLineWidth(self.thickness)

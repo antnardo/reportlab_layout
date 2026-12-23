@@ -253,6 +253,56 @@ def test_a_quotation_is_indented_and_splits(stylesheet, doc):
     assert len(first.content) + len(rest.content) == 40
 
 
+LONG_BLOCKS = {
+    "quotation": lambda count: "> Text.\n>\n" * count,
+    "quoted_list": lambda count: "> - Text.\n" * count,
+    "nested_quotations": lambda count: ">>> Text.\n>>>\n" * count,
+    "box": lambda count: "::: box\n" + "Text.\n\n" * count + ":::",
+    "quotation_in_a_box": lambda count: "::: box\n" + "> Text.\n>\n" * count + "\n:::",
+}
+
+
+@pytest.mark.parametrize("source", LONG_BLOCKS.values(), ids=LONG_BLOCKS.keys())
+def test_a_long_block_is_measured_in_proportion_to_its_length(source, stylesheet, tmp_path, monkeypatch):
+    """Counted in paragraphs wrapped, not in seconds: twice the text once took four times as many."""
+    wrapped = []
+    wrap = InlineParagraph.wrap
+    monkeypatch.setattr(InlineParagraph, "wrap", lambda self, *size: wrapped.append(1) or wrap(self, *size))
+
+    def cost(count):
+        wrapped.clear()
+        with PDFMaker(tmp_path / f"{count}.pdf", stylesheet=stylesheet) as doc:
+            doc.draw_markdown(source(count))
+            assert doc.page > 5
+        return len(wrapped)
+
+    assert cost(1000) < 2.2 * cost(500)
+
+
+@pytest.mark.parametrize("source", LONG_BLOCKS.values(), ids=LONG_BLOCKS.keys())
+@pytest.mark.parametrize("available", [1e7, 300, 0])
+def test_a_long_block_tells_its_whole_height_whatever_the_room(source, available, stylesheet, doc):
+    [block] = build(source(100), stylesheet)
+    [same] = build(source(100), stylesheet)
+    _, whole = block.wrapOn(doc.canvas, 400, 1e7)
+    assert whole > 1000
+    assert same.wrapOn(doc.canvas, 400, available) == (400, whole)
+
+
+@pytest.mark.parametrize("width", [400, 60])
+def test_the_rest_of_a_split_quotation_is_as_tall_as_measured_afresh(width, stylesheet, doc):
+    """What a split hands down spares the measuring, and is dropped at another width."""
+    text = "\n>\n> ".join(
+        f"## Heading {i}\n>\n> {'word ' * (7 * i)}\n>\n> - item\n> - item" for i in range(12)
+    )
+    [quote] = build(f"> {text}", stylesheet)
+    quote.wrapOn(doc.canvas, 400, 300)
+    _, rest = quote.splitOn(doc.canvas, 400, 300)
+    afresh = _Quote(list(rest.content), rest.indent, rest.color, rest.thickness)
+    height = afresh.wrapOn(doc.canvas, width, 1e7)[1]
+    assert rest.wrapOn(doc.canvas, width, 300)[1] == pytest.approx(height)
+
+
 def test_a_table_repeats_its_heading_and_fits_the_width(stylesheet):
     rows = "\n".join(f"| {'long text ' * 20} | {i} |" for i in range(3))
     [table] = build(f"| a | b |\n|---|--:|\n{rows}", stylesheet)
