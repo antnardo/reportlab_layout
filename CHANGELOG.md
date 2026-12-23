@@ -3,6 +3,17 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Nothing is lost after a block taller than the page in a Markdown quotation
+  or `box`.** An image or a formula no page could hold took the whole block off
+  the page with it, all the text after it included. It now overflows alone, at
+  the top of a page, as it does outside a quotation, and the text after it
+  carries on, on the next page or in the next column. The warning names the
+  image rather than the quotation around it.
+
 ## [1.16.1] — 2026-12-23
 
 ### Fixed

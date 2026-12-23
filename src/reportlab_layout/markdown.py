@@ -55,12 +55,13 @@ from xml.sax.saxutils import escape, quoteattr
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
 from reportlab.lib.styles import ParagraphStyle, StyleSheet1
 from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Flowable, ListFlowable, ListItem, Table, TableStyle, XPreformatted
 from reportlab.platypus.doctemplate import ActionFlowable
 from reportlab.platypus.flowables import HRFlowable
 
 from reportlab_layout.colors import ColorLike, to_color
-from reportlab_layout.columns import _UNBOUNDED, keep_with_next, pack_columns
+from reportlab_layout.columns import _UNBOUNDED, ContainerFlowable, keep_with_next, pack_columns
 from reportlab_layout.images import image_spec, inline_image
 from reportlab_layout.paragraphs import InlineParagraph
 from reportlab_layout.styles import StyleLike, resolve_style
@@ -973,7 +974,7 @@ class _Extent(NamedTuple):
     after: float
 
 
-class _Blocks(Flowable):
+class _Blocks(ContainerFlowable):
     """Blocks one under the other, set in from the edges: what a quotation and a box share.
 
     Each page takes the top of what is left and asks how tall the rest is.
@@ -1028,13 +1029,26 @@ class _Blocks(Flowable):
                 self._extents[index] = _Extent(first.getSpaceBefore(), packing.height, last.getSpaceAfter())
 
     def split(self, available_width: float, available_height: float) -> list[Flowable]:
+        parts = self._divide(self.canv, available_width, available_height, overflow=False)
+        return parts if len(parts) > 1 else []
+
+    def split_overflowing(self, canvas: Canvas, width: float, height: float) -> list[Flowable]:
+        return self._divide(canvas, width, height, overflow=True)
+
+    def _divide(
+        self, canvas: Canvas, available_width: float, available_height: float, *, overflow: bool
+    ) -> list[Flowable]:
+        """The part that goes in this height, and the rest if any; nothing when no block goes in."""
         inner = available_height - 2 * self._edge
         if inner <= _FUZZ:
             return []
         width = available_width - sum(self._sides)
-        packing = pack_columns(self.canv, self.content, width, inner, 1)
-        if not packing.placements or not packing.rest:
+        packing = pack_columns(canvas, self.content, width, inner, 1, overflow=overflow)
+        if not packing.placements:
             return []
+        top = self._part([placement.flowable for placement in packing.placements])
+        if all(isinstance(block, ActionFlowable) for block in packing.rest):
+            return [top]  # nothing left to draw: a part of its own would be a blank page
         rest = self._part(list(packing.rest))
         if width == self._measured_width:
             # The page took from the top: the blocks it did not touch end both lists.
@@ -1046,7 +1060,7 @@ class _Blocks(Flowable):
             if untouched:
                 rest._extents[-untouched:] = self._extents[-untouched:]
             rest._measured_width = width
-        return [self._part([placement.flowable for placement in packing.placements]), rest]
+        return [top, rest]
 
     def _draw_blocks(self) -> None:
         packing = pack_columns(self.canv, self.content, self.width - sum(self._sides), _UNBOUNDED, 1)

@@ -303,6 +303,81 @@ def test_the_rest_of_a_split_quotation_is_as_tall_as_measured_afresh(width, styl
     assert rest.wrapOn(doc.canvas, width, 300)[1] == pytest.approx(height)
 
 
+def _quoted(text, times=1):
+    for _ in range(times):
+        text = "\n".join(f"> {line}".rstrip() for line in text.split("\n"))
+    return text
+
+
+def _boxed(text):
+    return f"::: box\n{text}\n:::"
+
+
+CONTAINERS = {
+    "quotation": _quoted,
+    "nested_quotations": lambda text: _quoted(text, 3),
+    "box": _boxed,
+    "quotation_in_a_box": lambda text: _boxed(_quoted(text)),
+    "box_in_a_quotation": lambda text: _quoted(_boxed(text)),
+}
+
+
+@pytest.mark.parametrize("contain", CONTAINERS.values(), ids=CONTAINERS.keys())
+class TestABlockTallerThanThePageInAContainer:
+    """It overflows alone: what follows it was drawn under it, off the page, and lost."""
+
+    TALL = "![](tall.png)"
+
+    @pytest.fixture
+    def pages(self, stylesheet, out, tmp_path):
+        """The text a reader sees on each page of a Markdown text, by either way of laying it."""
+        PILImage.new("RGB", (100, 3000), (0, 0, 255)).save(tmp_path / "tall.png")
+
+        def lay(text, columns=0):
+            with PDFMaker(out, stylesheet=stylesheet) as doc:
+                if columns:
+                    story = markdown_flowables(text, stylesheet=stylesheet, base=tmp_path, width=200)
+                    doc.draw_columns(story, columns=columns, balance=False)  # balancing hid the loss
+                else:
+                    doc.draw_markdown(text, base=tmp_path)
+            count = len(PdfReader(out).pages)
+            elements = [pdf_elements(out, index) for index in range(count)]
+            return ["".join(e.text for e in page if e.kind == "text" and e.box[1] > 0) for page in elements]
+
+        return lay
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (f"{TALL}\n\nAfter.", ["", "After."]),
+            (f"Before.\n\n{TALL}\n\nAfter.", ["Before.", "", "After."]),
+            (f"Before.\n\n{TALL}", ["Before.", ""]),
+            (f"{TALL}\n\n{TALL}\n\nAfter.", ["", "", "After."]),
+            (f"{TALL}\n\n::: newpage\n:::", [""]),
+        ],
+        ids=["first", "middle", "last", "two", "nothing_left_to_draw"],
+    )
+    def test_the_text_after_it_goes_on_the_next_page(self, contain, content, expected, pages, caplog):
+        assert pages(contain(content)) == expected
+        reported = [r.getMessage() for r in caplog.records if "cannot split" in r.getMessage()]
+        assert len(reported) == content.count(self.TALL)
+        assert all(message.startswith("_Figure is ") for message in reported)
+
+    def test_a_heading_bound_to_it_is_kept_and_so_is_the_text_after(self, contain, pages):
+        assert (
+            "".join(pages(contain(f"Before.\n\n## Title\n\n{self.TALL}\n\nAfter."))) == "Before.TitleAfter."
+        )
+
+    def test_in_columns_the_text_after_it_goes_in_the_next_one(self, contain, pages):
+        assert pages(contain(f"{self.TALL}\n\nAfter."), columns=2) == ["After."]
+
+    def test_a_block_that_a_fresh_page_holds_waits_for_it(self, contain, pages, tmp_path, caplog):
+        PILImage.new("RGB", (100, 650), (0, 0, 255)).save(tmp_path / "page.png")
+        text = "\n\n".join(["Before."] * 20) + "\n\n" + contain("![](page.png)\n\nAfter.")
+        assert pages(text) == ["Before." * 20, "After."]
+        assert not caplog.records
+
+
 def test_a_table_repeats_its_heading_and_fits_the_width(stylesheet):
     rows = "\n".join(f"| {'long text ' * 20} | {i} |" for i in range(3))
     [table] = build(f"| a | b |\n|---|--:|\n{rows}", stylesheet)

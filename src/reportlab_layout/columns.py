@@ -23,7 +23,10 @@ which the columns do without, so they group such runs themselves.
 
 A flowable that cannot split and is taller than a whole column is laid down
 anyway, overflowing its column, and reported in the log: it is neither lost nor
-sent into an endless loop.
+sent into an endless loop. When it stands inside a flowable that holds others,
+a quotation or a box, it overflows alone, in a part of its own: a
+:class:`ContainerFlowable` divides there, and what follows carries on in the next
+column.
 
 A split is taken when its first part fits, however many parts it has: a
 ``KeepTogether`` around a single flowable hands that flowable back alone. The
@@ -42,7 +45,7 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Flowable, KeepTogether
 from reportlab.platypus.doctemplate import ActionFlowable
 
-__all__ = ["Packing", "Placement", "balanced_height", "keep_with_next", "pack_columns"]
+__all__ = ["ContainerFlowable", "Packing", "Placement", "balanced_height", "keep_with_next", "pack_columns"]
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +56,18 @@ _BALANCE_PRECISION = 0.5
 #: A column taller than any story, to measure one in a single column. It stays
 #: below the 16777215 pt a KeepTogether reports, so that one still splits.
 _UNBOUNDED = 1e7
+
+
+class ContainerFlowable(Flowable):
+    """A flowable that holds others, and can divide around one too tall for any column.
+
+    Its ``split`` returns nothing there, as platypus expects of a block that
+    does not fit; only :func:`pack_columns` knows that no column is any taller.
+    """
+
+    def split_overflowing(self, canvas: Canvas, width: float, height: float) -> list[Flowable]:
+        """A first part, overflowing ``height`` if it must, and the rest if any; nothing if it cannot."""
+        raise NotImplementedError
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,14 +155,19 @@ def pack_columns(
                 queue[0:1] = parts
                 continue
             if at_top and overflow:
+                divided = isinstance(head, ContainerFlowable) and head.split_overflowing(canvas, width, room)
+                if divided:
+                    queue[0:1] = divided
+                    head = queue[0]
                 # A failed split can leave the flowable unwrapped (Paragraph drops its lines).
                 head_width, head_height = head.wrapOn(canvas, width, height)
-                logger.warning(
-                    "%s is %.1f pt tall and cannot split: it overflows a %.1f pt column",
-                    type(head).__name__,
-                    head_height,
-                    height,
-                )
+                if not divided:  # else the block that overflows was reported, from inside
+                    logger.warning(
+                        "%s is %.1f pt tall and cannot split: it overflows a %.1f pt column",
+                        type(head).__name__,
+                        head_height,
+                        height,
+                    )
                 placements.append(Placement(head, column, 0.0, head_width, head_height))
                 queue.pop(0)
             break
